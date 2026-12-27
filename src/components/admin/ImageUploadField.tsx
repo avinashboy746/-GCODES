@@ -14,7 +14,7 @@ interface ImageUploadFieldProps {
 }
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_BYTES = 4 * 1024 * 1024;
 
 export function ImageUploadField({
   label,
@@ -38,7 +38,7 @@ export function ImageUploadField({
       return;
     }
     if (file.size > MAX_BYTES) {
-      onError('Image must be 5 MB or smaller.');
+      onError('Image must be 4 MB or smaller.');
       return;
     }
 

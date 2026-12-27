@@ -11,7 +11,7 @@ export const UPLOADS_DIR = isVercel
   : BUNDLED_UPLOADS_DIR;
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB (fits under Vercel 4.5 MB body limit)
 
 const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',

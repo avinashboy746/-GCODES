@@ -24,9 +24,32 @@ if (isVercel && !process.env.DATABASE_PATH && !fs.existsSync(resolvedDbPath) && 
   }
 }
 
-export const db = new DatabaseSync(resolvedDbPath);
-db.exec(isVercel ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+function openDatabase(): DatabaseSync {
+  try {
+    const instance = new DatabaseSync(resolvedDbPath);
+    instance.exec(isVercel ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
+    instance.exec('PRAGMA foreign_keys = ON;');
+    // Force quick read check so corrupt copied files fail fast and recover cleanly
+    instance.prepare("SELECT name FROM sqlite_master WHERE type='table' LIMIT 1").get();
+    return instance;
+  } catch (err) {
+    if (!isVercel || process.env.DATABASE_PATH) throw err;
+    console.error('SQLite /tmp copy failed to open, recreating clean database:', err);
+    try {
+      fs.rmSync(resolvedDbPath, { force: true });
+      fs.rmSync(`${resolvedDbPath}-wal`, { force: true });
+      fs.rmSync(`${resolvedDbPath}-shm`, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    const fresh = new DatabaseSync(resolvedDbPath);
+    fresh.exec('PRAGMA journal_mode = DELETE;');
+    fresh.exec('PRAGMA foreign_keys = ON;');
+    return fresh;
+  }
+}
+
+export const db = openDatabase();
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS settings (

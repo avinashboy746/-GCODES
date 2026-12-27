@@ -82,11 +82,17 @@ export function AdminPage({
     try {
       const status = await adminApi.status(token);
       setAuthStatus(status);
+      setAuthError(null);
       if (token && !status.authenticated) {
         onAdminTokenChange(null);
       }
-    } catch {
+    } catch (err) {
       setAuthStatus({ authenticated: false, username: null, setupRequired: false, envManaged: false });
+      setAuthError(
+        err instanceof Error
+          ? `Unable to reach Admin API: ${err.message}`
+          : 'Unable to reach Admin API. Check server logs.'
+      );
     } finally {
       setAuthLoading(false);
     }

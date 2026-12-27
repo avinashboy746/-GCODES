@@ -662,7 +662,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 async function startServer(): Promise<void> {
   const isProd = process.env.NODE_ENV === 'production';
 
-  if (!isProd) {
+  if (!isProd && !process.env.VERCEL) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

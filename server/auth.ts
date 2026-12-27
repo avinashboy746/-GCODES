@@ -59,6 +59,80 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+const ADMIN_TOKEN_PREFIX = 'adm1.';
+const revokedSignedHashes = new Set<string>();
+
+function getAdminTokenSigningKey(): Buffer | null {
+  const raw = process.env.SESSION_SECRET?.trim() || process.env.ADMIN_PASSWORD?.trim();
+  if (!raw) return null;
+  return crypto.createHash('sha256').update(`og-studio-admin-session:${raw}`).digest();
+}
+
+function signAdminPayload(payloadB64: string, key: Buffer): string {
+  return crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
+}
+
+function createSignedAdminToken(subjectId: string, subjectName: string, expiresAtMs: number): string | null {
+  const key = getAdminTokenSigningKey();
+  if (!key) return null;
+  const payload = {
+    t: 'admin' as const,
+    id: subjectId,
+    u: subjectName,
+    exp: expiresAtMs,
+    jti: crypto.randomBytes(8).toString('hex'),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = signAdminPayload(payloadB64, key);
+  return `${ADMIN_TOKEN_PREFIX}${payloadB64}.${sig}`;
+}
+
+function verifySignedAdminToken(rawToken: string): AuthenticatedSession | null {
+  if (!rawToken.startsWith(ADMIN_TOKEN_PREFIX)) return null;
+  const key = getAdminTokenSigningKey();
+  if (!key) return null;
+
+  const body = rawToken.slice(ADMIN_TOKEN_PREFIX.length);
+  const dot = body.indexOf('.');
+  if (dot <= 0) return null;
+
+  const payloadB64 = body.slice(0, dot);
+  const providedSig = body.slice(dot + 1);
+  if (!payloadB64 || !providedSig) return null;
+
+  const expectedSig = signAdminPayload(payloadB64, key);
+  if (!safeEqualStrings(providedSig, expectedSig)) return null;
+
+  const tokenHash = hashToken(rawToken);
+  if (revokedSignedHashes.has(tokenHash)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      t?: unknown;
+      id?: unknown;
+      u?: unknown;
+      exp?: unknown;
+    };
+    if (
+      parsed.t !== 'admin' ||
+      typeof parsed.id !== 'string' ||
+      typeof parsed.u !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      tokenHash,
+      subjectType: 'admin',
+      subjectId: parsed.id,
+      subjectName: parsed.u,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function isEnvAdminConfigured(): boolean {
   return Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length > 0);
 }
@@ -103,10 +177,19 @@ export function verifyAdminCredentials(
 }
 
 export function createSession(subjectType: 'admin' | 'user', subjectId: string, subjectName: string): string {
+  const now = new Date();
+  const expiresAtMs = now.getTime() + SESSION_TTL_MS;
+
+  if (subjectType === 'admin') {
+    const signedToken = createSignedAdminToken(subjectId, subjectName, expiresAtMs);
+    if (signedToken) {
+      return signedToken;
+    }
+  }
+
   const rawToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = hashToken(rawToken);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
+  const expiresAt = new Date(expiresAtMs).toISOString();
 
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now.toISOString());
   db.prepare(
@@ -118,7 +201,14 @@ export function createSession(subjectType: 'admin' | 'user', subjectId: string, 
 
 export function revokeSession(rawToken: string | null): void {
   if (!rawToken) return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(rawToken));
+  const tokenHash = hashToken(rawToken);
+  if (rawToken.startsWith(ADMIN_TOKEN_PREFIX)) {
+    revokedSignedHashes.add(tokenHash);
+    if (revokedSignedHashes.size > 500) {
+      revokedSignedHashes.clear();
+    }
+  }
+  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -130,6 +220,12 @@ export function extractBearerToken(req: Request): string | null {
 
 function getValidSession(rawToken: string | null, expectedType?: 'admin' | 'user'): AuthenticatedSession | null {
   if (!rawToken) return null;
+
+  if (rawToken.startsWith(ADMIN_TOKEN_PREFIX)) {
+    if (expectedType && expectedType !== 'admin') return null;
+    return verifySignedAdminToken(rawToken);
+  }
+
   const tokenHash = hashToken(rawToken);
   const row = db
     .prepare('SELECT token_hash, subject_type, subject_id, subject_name, expires_at FROM sessions WHERE token_hash = ? LIMIT 1')
