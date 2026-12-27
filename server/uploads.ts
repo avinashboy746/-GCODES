@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
 
-export const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+const isVercel = Boolean(process.env.VERCEL);
+const BUNDLED_UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+export const UPLOADS_DIR = isVercel
+  ? path.join(os.tmpdir(), 'ogstudio-uploads')
+  : BUNDLED_UPLOADS_DIR;
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -91,9 +96,16 @@ const SAFE_UPLOAD_NAME_REGEX = /^[a-f0-9-]+\.(png|jpg|jpeg|webp|gif)$/;
 export function resolveSafeUploadPath(filename: string): string | null {
   if (!SAFE_UPLOAD_NAME_REGEX.test(filename)) return null;
   const resolved = path.resolve(UPLOADS_DIR, filename);
-  if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
-  if (!fs.existsSync(resolved)) return null;
-  return resolved;
+  if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
+    return resolved;
+  }
+  if (isVercel) {
+    const bundled = path.resolve(BUNDLED_UPLOADS_DIR, filename);
+    if (bundled.startsWith(BUNDLED_UPLOADS_DIR + path.sep) && fs.existsSync(bundled)) {
+      return bundled;
+    }
+  }
+  return null;
 }
 
 export function getMimeForExtension(filename: string): string {

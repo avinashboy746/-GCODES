@@ -1,19 +1,31 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Category, DiscordProfile, Project, SiteSettings } from '../shared/types.ts';
 import { slugify } from './validation.ts';
 
-const DEFAULT_DB_PATH = path.resolve(process.cwd(), 'data', 'ogstudio.sqlite');
+const isVercel = Boolean(process.env.VERCEL);
+const BUNDLED_DB_PATH = path.resolve(process.cwd(), 'data', 'ogstudio.sqlite');
 const resolvedDbPath = process.env.DATABASE_PATH
   ? path.resolve(process.cwd(), process.env.DATABASE_PATH)
-  : DEFAULT_DB_PATH;
+  : isVercel
+    ? path.join(os.tmpdir(), 'ogstudio.sqlite')
+    : BUNDLED_DB_PATH;
 
 fs.mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
 
+if (isVercel && !process.env.DATABASE_PATH && !fs.existsSync(resolvedDbPath) && fs.existsSync(BUNDLED_DB_PATH)) {
+  try {
+    fs.copyFileSync(BUNDLED_DB_PATH, resolvedDbPath);
+  } catch {
+    // Fallback to creating and seeding a fresh DB in /tmp
+  }
+}
+
 export const db = new DatabaseSync(resolvedDbPath);
-db.exec('PRAGMA journal_mode = WAL;');
+db.exec(isVercel ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
