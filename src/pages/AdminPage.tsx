@@ -1,6 +1,8 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderKanban,
   LayoutDashboard,
   Loader2,
@@ -46,8 +48,11 @@ export function AdminPage({
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState(false);
+  const skipNextStatusCheckRef = useRef(false);
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -82,11 +87,13 @@ export function AdminPage({
     try {
       const status = await adminApi.status(token);
       setAuthStatus(status);
+      setStatusError(false);
       setAuthError(null);
       if (token && !status.authenticated) {
         onAdminTokenChange(null);
       }
     } catch (err) {
+      setStatusError(true);
       setAuthStatus({ authenticated: false, username: null, setupRequired: false, envManaged: false });
       setAuthError(
         err instanceof Error
@@ -99,6 +106,10 @@ export function AdminPage({
   }, [onAdminTokenChange]);
 
   useEffect(() => {
+    if (skipNextStatusCheckRef.current) {
+      skipNextStatusCheckRef.current = false;
+      return;
+    }
     checkStatus(adminToken);
   }, [adminToken, checkStatus]);
 
@@ -156,13 +167,18 @@ export function AdminPage({
     setAuthSubmitting(true);
     try {
       const res = await adminApi.setup({ username: loginUsername.trim(), password: loginPassword });
+      skipNextStatusCheckRef.current = true;
       onAdminTokenChange(res.token);
       setAuthStatus({ authenticated: true, username: res.username, setupRequired: false, envManaged: false });
       setLoginPassword('');
       setSetupConfirmPassword('');
       onToast('success', 'Admin account created and signed in.');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Setup failed.');
+      const message = err instanceof Error ? err.message : 'Setup failed.';
+      if (err instanceof ApiError && err.status === 409) {
+        await checkStatus(null);
+      }
+      setAuthError(message);
     } finally {
       setAuthSubmitting(false);
     }
@@ -174,6 +190,7 @@ export function AdminPage({
     setAuthSubmitting(true);
     try {
       const res = await adminApi.login({ username: loginUsername.trim(), password: loginPassword });
+      skipNextStatusCheckRef.current = true;
       onAdminTokenChange(res.token);
       setAuthStatus({
         authenticated: true,
@@ -184,7 +201,11 @@ export function AdminPage({
       setLoginPassword('');
       onToast('success', 'Signed in to OG STUDIO Admin.');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign in failed.');
+      const message = err instanceof Error ? err.message : 'Sign in failed.';
+      if (err instanceof ApiError && err.status === 409) {
+        await checkStatus(null);
+      }
+      setAuthError(message);
     } finally {
       setAuthSubmitting(false);
     }
@@ -378,13 +399,28 @@ export function AdminPage({
 
           {isSetup && (
             <p className="text-xs leading-relaxed text-[#A8B0C2] rounded-xl border border-[#FACC15]/25 bg-[#FACC15]/[0.06] px-4 py-3">
-              No admin account has been configured yet. Create one now to lock the admin panel. Once saved, this setup screen disappears permanently.
+              No admin account has been configured yet. Create one below (minimum 8-character password), or set <span className="font-mono text-[#F4F5F7]">ADMIN_USERNAME</span> and <span className="font-mono text-[#F4F5F7]">ADMIN_PASSWORD</span> in your hosting environment variables and redeploy.
+            </p>
+          )}
+
+          {!isSetup && authStatus?.envManaged && (
+            <p className="text-xs leading-relaxed text-[#A8B0C2] rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              Sign in with your configured <span className="font-mono text-[#F4F5F7]">ADMIN_USERNAME</span> and <span className="font-mono text-[#F4F5F7]">ADMIN_PASSWORD</span> environment variables.
             </p>
           )}
 
           {authError && (
-            <div className="rounded-xl border border-red-500/35 bg-red-950/30 px-4 py-3 text-sm text-red-200">
-              {authError}
+            <div className="rounded-xl border border-red-500/35 bg-red-950/30 px-4 py-3 text-sm text-red-200 space-y-2">
+              <p>{authError}</p>
+              {statusError && (
+                <button
+                  type="button"
+                  onClick={() => checkStatus(null)}
+                  className="inline-flex min-h-[34px] items-center rounded-lg border border-red-400/40 px-3 text-xs font-medium text-red-100 hover:bg-red-500/20 transition-colors"
+                >
+                  Retry Connection
+                </button>
+              )}
             </div>
           )}
 
@@ -404,23 +440,33 @@ export function AdminPage({
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[#D1D6E2]">Password</label>
-              <input
-                type="password"
-                required
-                minLength={isSetup ? 8 : 1}
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder={isSetup ? 'Minimum 8 characters' : 'Enter password'}
-                autoComplete={isSetup ? 'new-password' : 'current-password'}
-                className="w-full min-h-[44px] rounded-xl border border-white/12 bg-[#08090D]/80 px-3.5 text-sm text-[#F4F5F7] focus:border-[#FACC15]/60 focus:outline-none"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={isSetup ? 8 : 1}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder={isSetup ? 'Minimum 8 characters' : 'Enter password'}
+                  autoComplete={isSetup ? 'new-password' : 'current-password'}
+                  className="w-full min-h-[44px] rounded-xl border border-white/12 bg-[#08090D]/80 pl-3.5 pr-11 text-sm text-[#F4F5F7] focus:border-[#FACC15]/60 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#8E96A8] hover:text-[#F4F5F7]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
             {isSetup && (
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[#D1D6E2]">Confirm Password</label>
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   minLength={8}
                   value={setupConfirmPassword}
