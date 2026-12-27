@@ -1,0 +1,6 @@
+{
+  "name": "OG STUDIO",
+  "description": "OG STUDIO – Ultimate Project Store. Curated digital projects, templates, UI kits, and developer tools made by ØG CODES.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
