@@ -216,13 +216,24 @@ export default function App() {
 
       <div className="flex-1">
         {currentPath === '/admin' ? (
-          <AdminPage
-            adminToken={adminToken}
-            onAdminTokenChange={handleAdminTokenChange}
-            onStoreChanged={loadStoreData}
-            onNavigate={navigate}
-            onToast={pushToast}
-          />
+          adminToken ? (
+            <AdminPage
+              adminToken={adminToken}
+              onAdminTokenChange={handleAdminTokenChange}
+              onStoreChanged={loadStoreData}
+              onNavigate={navigate}
+              onToast={pushToast}
+            />
+          ) : (
+            <AuthPage
+              settings={settings}
+              memberUser={memberUser}
+              memberToken={memberToken}
+              onAuthChange={handleMemberAuthChange}
+              onNavigate={navigate}
+              onToast={pushToast}
+            />
+          )
         ) : currentPath === '/about' ? (
           <AboutPage
             profile={profile}
