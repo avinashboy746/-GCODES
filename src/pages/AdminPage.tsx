@@ -496,9 +496,18 @@ export function AdminPage({
             </button>
           </form>
 
-          <p className="text-center text-xs text-[#7D8598]">
-            Admin authentication operates independently from public registration settings.
-          </p>
+          <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => onNavigate('/auth')}
+              className="flex w-full min-h-[42px] items-center justify-center rounded-xl border border-[#FACC15]/35 bg-[#FACC15]/[0.06] px-4 text-xs font-semibold text-[#FACC15] hover:bg-[#FACC15]/15 transition-colors"
+            >
+              Register / Sign In with Account (/auth)
+            </button>
+            <p className="text-center text-xs text-[#7D8598]">
+              First registered account on /auth automatically unlocks full Admin Panel access.
+            </p>
+          </div>
         </div>
       </main>
     );

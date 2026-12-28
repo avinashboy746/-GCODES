@@ -91,6 +91,7 @@ export interface MemberUser {
   id: string;
   username: string;
   email: string;
+  role?: 'admin' | 'member';
   createdAt: string;
 }
 

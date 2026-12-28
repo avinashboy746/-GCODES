@@ -147,8 +147,13 @@ export function hasClaimedAdminAccount(): boolean {
   return row.count > 0;
 }
 
+export function hasOwnerUserAccount(): boolean {
+  const row = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'").get() as { count: number };
+  return row.count > 0;
+}
+
 export function isAdminSetupRequired(): boolean {
-  return !isEnvAdminConfigured() && !hasClaimedAdminAccount();
+  return !isEnvAdminConfigured() && !hasClaimedAdminAccount() && !hasOwnerUserAccount();
 }
 
 export function verifyAdminCredentials(
@@ -171,9 +176,22 @@ export function verifyAdminCredentials(
     .prepare('SELECT id, username, password_hash FROM admin_accounts WHERE LOWER(username) = LOWER(?) LIMIT 1')
     .get(normalizedUser) as { id: string; username: string; password_hash: string } | undefined;
 
-  if (!row) return { ok: false };
-  if (!verifyPassword(password, row.password_hash)) return { ok: false };
-  return { ok: true, adminId: row.id, username: row.username };
+  if (row && verifyPassword(password, row.password_hash)) {
+    return { ok: true, adminId: row.id, username: row.username };
+  }
+
+  // Also allow registered owner account (users.role = 'admin') to sign in directly at /admin
+  const ownerRow = db
+    .prepare(
+      "SELECT id, username, password_hash FROM users WHERE role = 'admin' AND (LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)) LIMIT 1"
+    )
+    .get(normalizedUser, normalizedUser) as { id: string; username: string; password_hash: string } | undefined;
+
+  if (ownerRow && verifyPassword(password, ownerRow.password_hash)) {
+    return { ok: true, adminId: ownerRow.id, username: ownerRow.username };
+  }
+
+  return { ok: false };
 }
 
 export function createSession(subjectType: 'admin' | 'user', subjectId: string, subjectName: string): string {
@@ -264,7 +282,7 @@ export function getOptionalAdminSession(req: Request): AuthenticatedSession | nu
 }
 
 export function getOptionalUserSession(req: Request): AuthenticatedSession | null {
-  return getValidSession(extractBearerToken(req), 'user');
+  return getValidSession(extractBearerToken(req));
 }
 
 export function checkAuthRateLimit(req: Request, scope: string): { allowed: boolean; retryAfterSec?: number } {

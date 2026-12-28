@@ -11,6 +11,7 @@ import {
   extractBearerToken,
   getOptionalAdminSession,
   getOptionalUserSession,
+  hasOwnerUserAccount,
   hashPassword,
   isAdminSetupRequired,
   isEnvAdminConfigured,
@@ -147,33 +148,47 @@ app.post('/api/projects/:slug/download', (req, res) => {
 app.get('/api/auth/me', (req, res) => {
   const session = getOptionalUserSession(req);
   const settings = getSettings();
+  const ownerSetupRequired = !hasOwnerUserAccount();
   if (!session) {
-    res.json({ authenticated: false, user: null, registrationEnabled: settings.registrationEnabled });
+    res.json({
+      authenticated: false,
+      user: null,
+      registrationEnabled: settings.registrationEnabled,
+      ownerSetupRequired,
+    });
     return;
   }
   const user = db
-    .prepare('SELECT id, username, email, created_at FROM users WHERE id = ? LIMIT 1')
-    .get(session.subjectId) as { id: string; username: string; email: string; created_at: string } | undefined;
+    .prepare('SELECT id, username, email, role, created_at FROM users WHERE id = ? LIMIT 1')
+    .get(session.subjectId) as
+    | { id: string; username: string; email: string; role: string; created_at: string }
+    | undefined;
 
   if (!user) {
-    res.json({ authenticated: false, user: null, registrationEnabled: settings.registrationEnabled });
+    res.json({
+      authenticated: false,
+      user: null,
+      registrationEnabled: settings.registrationEnabled,
+      ownerSetupRequired,
+    });
     return;
   }
 
   res.json({
     authenticated: true,
-    user: { id: user.id, username: user.username, email: user.email, createdAt: user.created_at },
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role === 'admin' ? 'admin' : 'member',
+      createdAt: user.created_at,
+    },
     registrationEnabled: settings.registrationEnabled,
+    ownerSetupRequired,
   });
 });
 
 app.post('/api/auth/register', (req, res) => {
-  const settings = getSettings();
-  if (!settings.registrationEnabled) {
-    res.status(403).json({ error: 'Public registration is currently disabled.' });
-    return;
-  }
-
   const limit = checkAuthRateLimit(req, 'member-register');
   if (!limit.allowed) {
     res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
@@ -186,41 +201,57 @@ app.post('/api/auth/register', (req, res) => {
     return;
   }
 
+  const settings = getSettings();
   const { username, email, password } = parsed.data;
-  const existing = db
-    .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1')
-    .get(username, email) as { id: string } | undefined;
-  if (existing) {
-    res.status(409).json({ error: 'An account with that username or email already exists.' });
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const normalizedEmail = email.toLowerCase();
+  const passwordHash = hashPassword(password);
+  let assignedRole: 'admin' | 'member' = 'member';
+
+  // Atomic check-and-insert so only the very first registered account can ever claim admin owner role
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const ownerCountRow = db
+      .prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'")
+      .get() as { count: number };
+    const isFirstOwner = ownerCountRow.count === 0;
+
+    if (!isFirstOwner && !settings.registrationEnabled) {
+      db.exec('ROLLBACK');
+      res.status(403).json({ error: 'Public registration is currently disabled.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1')
+      .get(username, normalizedEmail) as { id: string } | undefined;
+    if (existing) {
+      db.exec('ROLLBACK');
+      res.status(409).json({ error: 'An account with that username or email already exists.' });
+      return;
+    }
+
+    assignedRole = isFirstOwner ? 'admin' : 'member';
+    db.prepare(
+      'INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(id, username, normalizedEmail, passwordHash, assignedRole, createdAt);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.error('Member registration failed:', err);
+    res.status(500).json({ error: 'Could not create account.' });
     return;
   }
 
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
-  const passwordHash = hashPassword(password);
-
-  db.prepare('INSERT INTO users (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(
-    id,
-    username,
-    email.toLowerCase(),
-    passwordHash,
-    createdAt
-  );
-
-  const token = createSession('user', id, username);
+  const token = createSession(assignedRole === 'admin' ? 'admin' : 'user', id, username);
   res.status(201).json({
     token,
-    user: { id, username, email: email.toLowerCase(), createdAt },
+    user: { id, username, email: normalizedEmail, role: assignedRole, createdAt },
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const settings = getSettings();
-  if (!settings.registrationEnabled) {
-    res.status(403).json({ error: 'Member accounts are currently disabled.' });
-    return;
-  }
-
   const limit = checkAuthRateLimit(req, 'member-login');
   if (!limit.allowed) {
     res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
@@ -233,13 +264,14 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
+  const settings = getSettings();
   const { identifier, password } = parsed.data;
   const user = db
     .prepare(
-      'SELECT id, username, email, password_hash, created_at FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1'
+      'SELECT id, username, email, password_hash, role, created_at FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1'
     )
     .get(identifier, identifier) as
-    | { id: string; username: string; email: string; password_hash: string; created_at: string }
+    | { id: string; username: string; email: string; password_hash: string; role: string; created_at: string }
     | undefined;
 
   if (!user || !verifyPassword(password, user.password_hash)) {
@@ -247,10 +279,16 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
-  const token = createSession('user', user.id, user.username);
+  const userRole: 'admin' | 'member' = user.role === 'admin' ? 'admin' : 'member';
+  if (!settings.registrationEnabled && userRole !== 'admin') {
+    res.status(403).json({ error: 'Member accounts are currently disabled.' });
+    return;
+  }
+
+  const token = createSession(userRole === 'admin' ? 'admin' : 'user', user.id, user.username);
   res.json({
     token,
-    user: { id: user.id, username: user.username, email: user.email, createdAt: user.created_at },
+    user: { id: user.id, username: user.username, email: user.email, role: userRole, createdAt: user.created_at },
   });
 });
 

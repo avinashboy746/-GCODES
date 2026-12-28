@@ -108,11 +108,12 @@ export const publicApi = {
 
 export const memberApi = {
   me: (token: string | null) =>
-    requestJson<{ authenticated: boolean; user: MemberUser | null; registrationEnabled: boolean }>(
-      '/api/auth/me',
-      {},
-      token
-    ),
+    requestJson<{
+      authenticated: boolean;
+      user: MemberUser | null;
+      registrationEnabled: boolean;
+      ownerSetupRequired: boolean;
+    }>('/api/auth/me', {}, token),
   register: (payload: { username: string; email: string; password: string }) =>
     requestJson<{ token: string; user: MemberUser }>('/api/auth/register', {
       method: 'POST',

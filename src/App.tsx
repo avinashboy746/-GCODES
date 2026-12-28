@@ -174,10 +174,29 @@ export default function App() {
       });
   }, []);
 
-  const handleMemberAuthChange = useCallback((token: string | null, user: MemberUser | null) => {
-    setMemberToken(token);
-    setMemberUser(user);
-  }, []);
+  const handleMemberAuthChange = useCallback(
+    (token: string | null, user: MemberUser | null) => {
+      if (!token) {
+        setAdminToken((prev) => (prev && prev === memberToken ? null : prev));
+      } else if (user?.role === 'admin') {
+        setAdminToken(token);
+      }
+      setMemberToken(token);
+      setMemberUser(user);
+    },
+    [memberToken]
+  );
+
+  const handleAdminTokenChange = useCallback(
+    (nextToken: string | null) => {
+      if (!nextToken && adminToken && adminToken === memberToken) {
+        setMemberToken(null);
+        setMemberUser(null);
+      }
+      setAdminToken(nextToken);
+    },
+    [adminToken, memberToken]
+  );
 
   const projectRouteMatch = currentPath.match(/^\/projects\/([^/]+)$/);
   const projectSlug = projectRouteMatch ? decodeURIComponent(projectRouteMatch[1]) : null;
@@ -199,7 +218,7 @@ export default function App() {
         {currentPath === '/admin' ? (
           <AdminPage
             adminToken={adminToken}
-            onAdminTokenChange={setAdminToken}
+            onAdminTokenChange={handleAdminTokenChange}
             onStoreChanged={loadStoreData}
             onNavigate={navigate}
             onToast={pushToast}

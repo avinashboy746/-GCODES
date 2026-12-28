@@ -98,6 +98,7 @@ db.exec(`
     username TEXT NOT NULL UNIQUE,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
     created_at TEXT NOT NULL
   );
 
@@ -110,6 +111,11 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 `);
+
+const userTableCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+if (!userTableCols.some((c) => c.name === 'role')) {
+  db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';");
+}
 
 function parseJsonStringArray(raw: unknown): string[] {
   if (typeof raw !== 'string') return [];

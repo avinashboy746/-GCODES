@@ -198,7 +198,7 @@ export function Navbar({
                   About
                 </button>
 
-                {settings.registrationEnabled && (
+                {(settings.registrationEnabled || memberUser) && (
                   <button
                     type="button"
                     onClick={() => navigateAndClose('/auth')}
@@ -213,7 +213,7 @@ export function Navbar({
                   </button>
                 )}
 
-                {settings.showAdminLink && (
+                {(settings.showAdminLink || memberUser?.role === 'admin') && (
                   <>
                     <div className="my-2 border-t border-slate-200 dark:border-white/[0.06]" />
 
