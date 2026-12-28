@@ -161,15 +161,18 @@ export function verifyAdminCredentials(
   password: string
 ): { ok: true; adminId: string; username: string } | { ok: false } {
   const normalizedUser = username.trim();
+  const normalizedPass = password.trim();
 
-  // Configured env credentials always take precedence over any claimed fallback hash
+  // Check configured env credentials first
   if (isEnvAdminConfigured()) {
     const expectedUser = getEnvAdminUsername();
     const expectedPass = process.env.ADMIN_PASSWORD!.trim();
-    if (safeEqualStrings(normalizedUser.toLowerCase(), expectedUser.toLowerCase()) && safeEqualStrings(password, expectedPass)) {
+    if (
+      safeEqualStrings(normalizedUser.toLowerCase(), expectedUser.toLowerCase()) &&
+      (safeEqualStrings(password, expectedPass) || safeEqualStrings(normalizedPass, expectedPass))
+    ) {
       return { ok: true, adminId: 'env-admin', username: expectedUser };
     }
-    return { ok: false };
   }
 
   const row = db

@@ -201,7 +201,8 @@ export function AdminPage({
       setLoginPassword('');
       onToast('success', 'Signed in to OG STUDIO Admin.');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Sign in failed.';
+      const baseMsg = err instanceof Error ? err.message : 'Sign in failed.';
+      const message = err instanceof ApiError ? `${baseMsg} (HTTP ${err.status})` : baseMsg;
       if (err instanceof ApiError && err.status === 409) {
         await checkStatus(null);
       }
@@ -405,7 +406,7 @@ export function AdminPage({
 
           {!isSetup && authStatus?.envManaged && (
             <p className="text-xs leading-relaxed text-[#A8B0C2] rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              Sign in with your configured <span className="font-mono text-[#F4F5F7]">ADMIN_USERNAME</span> and <span className="font-mono text-[#F4F5F7]">ADMIN_PASSWORD</span> environment variables.
+              Sign in with your <span className="font-mono text-[#F4F5F7]">ADMIN_USERNAME</span> (default: <span className="font-mono text-[#F4F5F7]">admin</span>) and <span className="font-mono text-[#F4F5F7]">ADMIN_PASSWORD</span>, or your registered Admin Owner account.
             </p>
           )}
 
